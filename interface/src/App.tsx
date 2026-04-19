@@ -11,7 +11,7 @@ import { formatEther } from "viem";
 import { counterAbi } from "./abi/Counter";
 import "./App.css";
 
-const CONTRACT_ADDRESS = "0x5FbDB2315678afecb367f032d93F642f64180aa3" as const;
+const CONTRACT_ADDRESS = "0x0fb1dcd36ad6e1e66e849edaf14736664cb0694e" as const;
 
 function App() {
   const [newNumber, setNewNumber] = useState("");
