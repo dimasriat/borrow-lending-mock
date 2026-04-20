@@ -44,7 +44,7 @@ function App() {
     address: POOL_ADDRESS, abi: lendingPoolAbi, functionName: "healthFactor",
     args: address ? [address] : undefined, query: { enabled: !!address },
   });
-  const { data: maxBorrow, refetch: refetchMaxBorrow } = useReadContract({
+  const { refetch: refetchMaxBorrow } = useReadContract({
     address: POOL_ADDRESS, abi: lendingPoolAbi, functionName: "getMaxBorrowAmount",
     args: address ? [address] : undefined, query: { enabled: !!address },
   });
@@ -171,26 +171,36 @@ function App() {
   const isPending = modal === "supply" ? depositPending : modal === "withdraw" ? withdrawPending : modal === "borrow" ? borrowPending : modal === "repay" ? (needsApprove ? approvePending : repayPending) : false;
   const isConfirming = modal === "supply" ? depositReceipt.isLoading : modal === "withdraw" ? withdrawReceipt.isLoading : modal === "borrow" ? borrowReceipt.isLoading : modal === "repay" ? (needsApprove ? approveReceipt.isLoading : repayReceipt.isLoading) : false;
 
-  // Max values use base contract values (not client-side ticking) to avoid reverts
+  // All MAX values use ticking values so they match what the user sees
   const musdBal = musdBalance as bigint | undefined;
-  const repayMax = musdBal !== undefined && baseBorrowed > 0n
-    ? (musdBal < baseBorrowed ? musdBal : baseBorrowed)
+
+  // Repay MAX: min(wallet mUSD balance, ticking debt)
+  const repayMax = musdBal !== undefined && borrowed > 0n
+    ? (musdBal < borrowed ? musdBal : borrowed)
     : 0n;
 
-  // Max withdrawable: must keep enough collateral to back debt at 150% ratio
+  // Withdraw MAX: must keep enough collateral to back debt at 150% ratio
   // Contract check: remaining * 600 * 100 >= borrowed * 150
   // => remaining >= borrowed * 150 / 60000
-  const requiredCollateral = baseBorrowed > 0n
-    ? (baseBorrowed * 150n) / 60000n + 1n  // +1 wei rounding safety
+  const requiredCollateral = borrowed > 0n
+    ? (borrowed * 150n) / 60000n + 1n  // +1 wei rounding safety
     : 0n;
-  const maxWithdraw = baseCollateral > requiredCollateral
-    ? baseCollateral - requiredCollateral
+  const maxWithdraw = collateral > requiredCollateral
+    ? collateral - requiredCollateral
+    : 0n;
+
+  // Borrow MAX: (collateral * 600 * 100 / 150) - debt, using ticking values
+  const maxBorrowLive = collateral > 0n
+    ? (() => {
+        const maxDebt = (collateral * 600n * 100n) / 150n;
+        return maxDebt > borrowed ? maxDebt - borrowed : 0n;
+      })()
     : 0n;
 
   const modalConfig: Record<string, { title: string; unit: string; placeholder: string; btnLabel: string; btnClass: string; info?: string; max: string }> = {
     supply: { title: "Supply BNB", unit: "BNB", placeholder: "0.00", btnLabel: "Supply", btnClass: "", info: `Wallet: ${bnbBalance ? parseFloat(formatEther(bnbBalance.value)).toFixed(4) : "0"} tBNB`, max: bnbBalance ? formatEther(bnbBalance.value) : "0" },
-    withdraw: { title: "Withdraw BNB", unit: "BNB", placeholder: "0.00", btnLabel: "Withdraw", btnClass: "btn-secondary", info: baseBorrowed > 0n && maxWithdraw === 0n ? `Repay your debt first to unlock collateral` : `Deposited: ${fmt(collateral)} BNB${baseBorrowed > 0n ? ` (${fmt(requiredCollateral)} locked as collateral)` : ""}`, max: maxWithdraw > 0n ? formatEther(maxWithdraw) : "0" },
-    borrow: { title: "Borrow mUSD", unit: "mUSD", placeholder: "0", btnLabel: "Borrow", btnClass: "", info: `Available: ${fmt(maxBorrow as bigint | undefined)} mUSD`, max: maxBorrow ? formatEther(maxBorrow as bigint) : "0" },
+    withdraw: { title: "Withdraw BNB", unit: "BNB", placeholder: "0.00", btnLabel: "Withdraw", btnClass: "btn-secondary", info: borrowed > 0n && maxWithdraw === 0n ? `Repay your debt first to unlock collateral` : `Deposited: ${fmt(collateral)} BNB${borrowed > 0n ? ` (${fmt(requiredCollateral)} locked as collateral)` : ""}`, max: maxWithdraw > 0n ? formatEther(maxWithdraw) : "0" },
+    borrow: { title: "Borrow mUSD", unit: "mUSD", placeholder: "0", btnLabel: "Borrow", btnClass: "", info: `Available: ${fmt(maxBorrowLive)} mUSD`, max: maxBorrowLive > 0n ? formatEther(maxBorrowLive) : "0" },
     repay: { title: "Repay mUSD", unit: "mUSD", placeholder: "0", btnLabel: needsApprove ? "Approve" : "Repay", btnClass: needsApprove ? "btn-approve" : "btn-secondary", info: `Wallet: ${fmt(musdBal)} mUSD | Debt: ${fmt(borrowed)} mUSD`, max: repayMax > 0n ? formatEther(repayMax) : "0" },
   };
 
@@ -230,7 +240,7 @@ function App() {
             <div className="dash-item">
               <span className="dash-label">Debt</span>
               <span className="dash-value tick-value">{fmtTick(borrowed)} mUSD</span>
-              <span className="dash-sub">Max borrow: {fmt(maxBorrow as bigint | undefined)} mUSD</span>
+              <span className="dash-sub">Max borrow: {fmt(maxBorrowLive)} mUSD</span>
             </div>
           </div>
 
@@ -270,7 +280,7 @@ function App() {
                 </div>
                 <div className="panel-row">
                   <span className="panel-row-label">Available to borrow</span>
-                  <span className="panel-row-value">{fmt(maxBorrow as bigint | undefined)} mUSD</span>
+                  <span className="panel-row-value">{fmt(maxBorrowLive)} mUSD</span>
                 </div>
                 <hr className="panel-divider" />
                 <div className="panel-buttons">
